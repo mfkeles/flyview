@@ -96,7 +96,10 @@ def motion_heatmap(window_bgr: Sequence[np.ndarray], threshold: int = HEATMAP_TH
 
 def yolo_line(bbox_xyxy: Sequence[float], class_id: int, img_w: int, img_h: int) -> Optional[str]:
     """``"<cls> cx cy w h"`` normalized to the image, or None if the box is unusable."""
-    x1, y1, x2, y2 = (float(v) for v in bbox_xyxy)
+    ax, ay, bx, by = (float(v) for v in bbox_xyxy)
+    # Boxes resized past their opposite edge in the viewer have swapped corners.
+    x1, x2 = min(ax, bx), max(ax, bx)
+    y1, y2 = min(ay, by), max(ay, by)
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     w, h = max(0.0, x2 - x1), max(0.0, y2 - y1)
     xn, yn, wn, hn = cx / img_w, cy / img_h, w / img_w, h / img_h

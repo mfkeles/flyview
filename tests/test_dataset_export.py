@@ -241,3 +241,13 @@ def test_same_video_names_get_folder_prefix(tmp_path):
     assert sorted(res.video_splits) == ["20260317_raw", "20260402_raw"]
     names = sorted(p.name for s in ("train", "val") for p in (out / s / "images").iterdir())
     assert names == ["20260317_raw_Grooming_3_heatmap.jpg", "20260402_raw_Grooming_3_heatmap.jpg"]
+
+
+# ---------------------------------------------------------------------------
+# Regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_yolo_line_normalizes_swapped_corners():
+    # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
+    assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
