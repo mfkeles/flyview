@@ -208,6 +208,8 @@ def _load_preds(args: argparse.Namespace) -> Predictions:
 
 
 def _export_dataset(args: argparse.Namespace) -> None:
+    import yaml
+
     from trackviz.render.dataset import ExistingDataset, export_dataset, find_labeled_videos
 
     try:
@@ -229,7 +231,7 @@ def _export_dataset(args: argparse.Namespace) -> None:
             split=args.split, seed=args.seed,
             dry_run=args.dry_run, progress=lambda msg: print(f"  {msg}"),
         )
-    except ValueError as e:
+    except (ValueError, OSError, yaml.YAMLError) as e:
         raise SystemExit(f"[trackviz] {e}")
 
     verb = "Would export" if args.dry_run else "Exported"

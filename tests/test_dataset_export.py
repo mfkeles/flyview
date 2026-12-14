@@ -247,35 +247,6 @@ def test_same_video_names_get_folder_prefix(tmp_path):
 # Regression tests
 # ---------------------------------------------------------------------------
 
-
-def test_yolo_line_normalizes_swapped_corners():
-    # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
-    assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
-
-
-def test_yolo_line_normalizes_swapped_corners():
-    # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
-    assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
-
-
-def test_folder_discovery_ignores_other_projects_with_suffix_slug(tmp_path):
-    ours = project_from_dict({"name": "regurgitation", "classes": ["Grooming"]})
-    theirs = project_from_dict({"name": "fly_regurgitation", "classes": ["Grooming"]})
-    video = _video(tmp_path / "fly01.avi")
-    write_labels(theirs.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), theirs)
-    _video(tmp_path / "fly01_fly.avi")   # would wrongly pair with the other project's labels
-    videos, problems = find_labeled_videos(ours, [tmp_path])
-    assert videos == [] and problems == []
-
-
-def test_folder_discovery_accepts_uppercase_video_suffix(tmp_path):
-    project = _project()
-    video = _video(tmp_path / "fly01.avi").rename(tmp_path / "fly01.AVI")
-    write_labels(project.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), project)
-    videos, problems = find_labeled_videos(project, [tmp_path])
-    assert problems == [] and [lv.video.name for lv in videos] == ["fly01.AVI"]
-
-
 def test_yolo_line_normalizes_swapped_corners():
     # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
     assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
@@ -317,6 +288,21 @@ def test_folder_discovery_accepts_uppercase_video_suffix(tmp_path):
     assert problems == [] and [lv.video.name for lv in videos] == ["fly01.AVI"]
 
 
+def test_unreadable_video_is_skipped_not_fatal(tmp_path):
+    project = _project()
+    good = _labeled(tmp_path, project, {3: Label("grooming", _box())}, name="fly01")
+    bad = tmp_path / "fly02.avi"
+    bad.write_bytes(b"not a video")
+    write_labels(project.labels_path(bad), LabelFile(labels={3: Label("grooming", _box())}), project)
+    videos, _ = find_labeled_videos(project, [tmp_path])
+    assert {lv.video for lv in videos} == {good, bad}
+    out = tmp_path / "out"
+    res = export_dataset(project, videos, out)
+    assert res.total_exported == 1
+    assert res.skipped == {"skipped: video could not be opened": 1}
+    assert (out / "manifest.csv").exists() and (out / "data.yaml").exists()
+
+
 def test_match_dataset_finds_video_under_earlier_prefixed_name(tmp_path):
     # Exported together with another raw.mp4 → named "sessA_raw" in the dataset.
     # Re-exporting sessA alone (bare name "raw") must still find its split.
@@ -342,3 +328,18 @@ def test_match_dataset_rejects_ambiguous_bare_name(tmp_path):
     videos, _ = find_labeled_videos(project, [tmp_path])
     with pytest.raises(ValueError, match="unclear which one"):
         export_dataset(project, videos, tmp_path / "out", match_dataset=ds)
+
+
+def test_cli_reports_os_errors_cleanly(tmp_path, monkeypatch):
+    import sys
+    from trackviz.cli.main import main
+    project_yaml = tmp_path / "flies.yaml"
+    project_yaml.write_text("name: flies\nclasses: [Grooming, Feeding]\n")
+    _labeled(tmp_path, _project(), {3: Label("grooming", _box())})
+    out_file = tmp_path / "out.txt"
+    out_file.write_text("")   # --out pointing at a file → OSError from iterdir()
+    monkeypatch.setattr(sys, "argv", ["trackviz", "export-dataset", "--project", str(project_yaml),
+                                      "--out", str(out_file), str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert str(exc.value).startswith("[trackviz]")

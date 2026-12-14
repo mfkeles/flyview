@@ -525,11 +525,18 @@ def export_dataset(
                 result.exported[(split, project.classes[idx].name)] += 1
             continue
 
-        base = out_dir / split if split else out_dir
-        (base / "images").mkdir(parents=True, exist_ok=True)
-        (base / "labels").mkdir(parents=True, exist_ok=True)
-        reader = _WindowReader(lv.video)
         try:
+            reader = _WindowReader(lv.video)
+        except OSError:
+            # One unreadable video shouldn't abort the export halfway through.
+            say(f"{lv.video.name}: could not open video — skipped")
+            for _, _, _, _, row in jobs:
+                _skip(row, result, "skipped: video could not be opened")
+            continue
+        base = out_dir / split if split else out_dir
+        try:
+            (base / "images").mkdir(parents=True, exist_ok=True)
+            (base / "labels").mkdir(parents=True, exist_ok=True)
             for frame, idx, bbox, stem, row in jobs:
                 start = max(0, frame - HEATMAP_FRAMES + 1) if heatmap else frame
                 window = reader.window(start, frame)
