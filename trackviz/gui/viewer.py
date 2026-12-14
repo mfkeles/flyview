@@ -1342,9 +1342,17 @@ class TrackVizWindow(QtWidgets.QMainWindow):
                 self.chk_edit.setChecked(True)
             return
 
+        # In labeling mode every saved box is user-confirmed, including a
+        # model prediction accepted as-is, so it renders like any other label.
+        if self.project is not None:
+            corrected = True
+
         entry: dict = {"cls": cls_idx, "corrected": corrected}
         if bbox is not None:
-            entry["bbox"] = [float(x) for x in bbox]
+            # A box resized past its opposite edge has swapped corners; store
+            # it normalized so downstream consumers see x1<=x2, y1<=y2.
+            x1, y1, x2, y2 = (float(x) for x in bbox)
+            entry["bbox"] = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
 
         self._annotations[str(self._current_frame)] = entry
         if corrected:

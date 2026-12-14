@@ -233,3 +233,24 @@ def test_import_unmatched_class_goes_through_reassignment(app, video, monkeypatc
     win = _window(app, _project(["Grooming"]), video)
     assert seen == {"unknown": {"twitching": 1}, "old_names": {"grooming": "Grooming", "twitching": "Twitching"}}
     assert {k: e["cls"] for k, e in win._annotations.items()} == {"3": 0, "5": 0}
+
+
+def test_accepted_prediction_renders_as_label(app, video):
+    # Saving a label on a model box without redrawing must still show the label.
+    project = _project(["Grooming"], name="flies")
+    preds = Predictions(total_frames=20, dense_bbox_xyxy=np.tile([2.0, 2.0, 20.0, 20.0], (20, 1)))
+    win = TrackVizWindow(project=project)
+    win.load_video_and_predictions(str(video), preds)
+    win.set_frame(5)
+    win._save_annotation()
+    assert win._annotations["5"]["corrected"] is True
+    from trackviz.render.export import annotation_overlay
+    from trackviz.render.overlay import OverlayStyle
+    assert annotation_overlay(win._annotations_for_render()["5"], 5, OverlayStyle()) is not None
+
+
+def test_swapped_corners_saved_normalized(app, video):
+    win = _window(app, _project(["Grooming"]), video)
+    _label(win, 4, 0, [20, 30, 5, 5])   # box dragged past its opposite corners
+    saved = json.loads((video.parent / "mouse01_mice_labels.json").read_text())
+    assert saved["labels"]["4"]["bbox"] == [5.0, 5.0, 20.0, 30.0]
