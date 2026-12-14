@@ -60,7 +60,7 @@ import cv2
 import numpy as np
 import yaml
 
-from trackviz.io.labels import read_labels
+from trackviz.io.labels import LabelFileError, read_labels
 from trackviz.io.project import Project, slugify
 
 HEATMAP_FRAMES = 6
@@ -177,9 +177,17 @@ def find_labeled_videos(project: Project, paths: Iterable[Path]) -> Tuple[List[L
                 problems.append(f"{p.name}: no labels for project '{project.name}' ({lab.name})")
         elif p.is_dir():
             for lab in sorted(p.rglob(f"*{suffix}")):
+                # A project whose slug ends with ours (``fly_regurgitation`` vs
+                # ``regurgitation``) matches the glob too; skip its files.
+                try:
+                    owner = read_labels(lab).project
+                except LabelFileError as e:
+                    problems.append(f"{lab}: {e}")
+                    continue
+                if owner is not None and slugify(owner) != slugify(project.name):
+                    continue
                 stem = lab.name[: -len(suffix)]
-                videos = [lab.with_name(stem + s) for s in VIDEO_SUFFIXES
-                          if lab.with_name(stem + s).exists()]
+                videos = _videos_with_stem(lab.parent, stem)
                 if videos:
                     found[lab.resolve()] = LabeledVideo(videos[0], lab)
                 else:
@@ -187,6 +195,13 @@ def find_labeled_videos(project: Project, paths: Iterable[Path]) -> Tuple[List[L
         else:
             problems.append(f"{p}: not a video file or folder")
     return sorted(found.values(), key=lambda lv: str(lv.video)), problems
+
+
+def _videos_with_stem(folder: Path, stem: str) -> List[Path]:
+    """Videos in *folder* named *stem* with any-case video suffix, in VIDEO_SUFFIXES order."""
+    by_suffix = {f.suffix.lower(): f for f in folder.iterdir()
+                 if f.stem == stem and f.suffix.lower() in VIDEO_SUFFIXES and f.is_file()}
+    return [by_suffix[s] for s in VIDEO_SUFFIXES if s in by_suffix]
 
 
 def unique_stems(videos: Sequence[LabeledVideo]) -> Dict[Path, str]:

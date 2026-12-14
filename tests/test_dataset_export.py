@@ -251,3 +251,26 @@ def test_same_video_names_get_folder_prefix(tmp_path):
 def test_yolo_line_normalizes_swapped_corners():
     # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
     assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
+
+
+def test_yolo_line_normalizes_swapped_corners():
+    # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
+    assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
+
+
+def test_folder_discovery_ignores_other_projects_with_suffix_slug(tmp_path):
+    ours = project_from_dict({"name": "regurgitation", "classes": ["Grooming"]})
+    theirs = project_from_dict({"name": "fly_regurgitation", "classes": ["Grooming"]})
+    video = _video(tmp_path / "fly01.avi")
+    write_labels(theirs.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), theirs)
+    _video(tmp_path / "fly01_fly.avi")   # would wrongly pair with the other project's labels
+    videos, problems = find_labeled_videos(ours, [tmp_path])
+    assert videos == [] and problems == []
+
+
+def test_folder_discovery_accepts_uppercase_video_suffix(tmp_path):
+    project = _project()
+    video = _video(tmp_path / "fly01.avi").rename(tmp_path / "fly01.AVI")
+    write_labels(project.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), project)
+    videos, problems = find_labeled_videos(project, [tmp_path])
+    assert problems == [] and [lv.video.name for lv in videos] == ["fly01.AVI"]

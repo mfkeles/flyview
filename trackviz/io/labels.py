@@ -38,6 +38,7 @@ class Label:
 class LabelFile:
     labels: Dict[int, Label] = field(default_factory=dict)
     class_names: Dict[str, str] = field(default_factory=dict)   # snapshot: key → name
+    project: Optional[str] = None   # project name the file was written for (read-only)
 
     def unknown_classes(self, project: Project) -> Dict[str, int]:
         """Class keys used by labels but missing from *project*, with label counts."""
@@ -85,7 +86,9 @@ def read_labels(path: Path) -> LabelFile:
         except (KeyError, TypeError, ValueError) as e:
             raise LabelFileError(f"{path.name}: bad label for frame {frame_str!r}: {e}") from e
     class_names = {str(k): str(v) for k, v in (data.get("classes") or {}).items()}
-    return LabelFile(labels=labels, class_names=class_names)
+    project = data.get("project")
+    return LabelFile(labels=labels, class_names=class_names,
+                     project=str(project) if project is not None else None)
 
 
 def import_default_annotations(
