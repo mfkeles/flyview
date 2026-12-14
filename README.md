@@ -62,11 +62,13 @@ trackviz view path/to/video.mp4 --preds path/to/preds.npz
 
 ## GUI (drag & drop)
 
-Open the viewer with no arguments, then drag a video file into the window:
+Open the viewer with no arguments, then drag a video file into the window (or use **File → Open Video…**):
 
 ```bash
 trackviz gui
 ```
+
+The window has a toolbar (**Overlay**, **Heatmap**, **Edit**, **Snapshot**, **Export…**), the video with a timeline underneath, and a sidebar with the class list, the annotations and a shortcut reference. Labeled frames show up as colored ticks on the timeline; hover a tick to see its label, click anywhere on the timeline to jump there, and type a frame number into the frame box (Enter) to go straight to it.
 
 When you drop `my_video.mp4`, trackviz will look in the same folder for matching files. It supports several workflows:
 
@@ -95,8 +97,8 @@ trackviz includes a full frame-by-frame annotation workflow, including bounding 
 
 Each frame can have one annotation: a behavior class plus a bounding box. To label the current frame:
 
-1. Select a behavior class from the **Behavior** dropdown (or press a number key `0`–`7`).
-2. Press **Save [S]** or the `S` hotkey.
+1. Click a behavior class in the sidebar's **Behavior** list (or press a number key `0`–`7`). Each row shows how many frames already carry that label.
+2. Click **Save label** or press `S`.
 
 When saved, the predicted bounding box for that frame is automatically stored alongside the class label.
 
@@ -104,20 +106,20 @@ Annotations are saved to `<video_stem>_annotations.json` next to the video file 
 
 ### Bounding box correction (Edit Mode)
 
-Enable **Edit Mode** to interactively correct bounding boxes:
+Turn on **Edit** in the toolbar to interactively correct bounding boxes (the video gets an `EDIT` badge):
 
 - **Select** an existing predicted or corrected box by clicking inside it.
 - **Move** a selected box by dragging.
 - **Resize** a selected box by dragging any of the 8 handles (corners + edge midpoints).
 - **Draw** a new box by clicking and dragging on empty space.
 
-After editing, press **Save [S]** to save the annotation. The corrected box renders in **cyan**; predicted boxes render in **green**. Corrected entries appear with a `✓` in the annotation list.
+After editing, press **Save label** (`S`) to save the annotation. The corrected box renders in **amber**; predicted boxes render in **green**. Corrected entries appear with a `✓` in the annotation list.
 
 ### Annotation list (sidebar)
 
 All annotations are shown in the persistent sidebar list:
-- **Double-click** any entry to jump to that frame.
-- Select an entry and press **Delete Selected** to remove it.
+- **Click** any entry to jump to that frame; the frame you're on is highlighted.
+- Select an entry and click **Delete** to remove it, or press `Del` / `Backspace` to delete the current frame's annotation.
 - Deleting an annotation immediately updates the frame display.
 
 ### Hotkeys
@@ -128,6 +130,10 @@ All annotations are shown in the persistent sidebar list:
 | `S` | Save annotation for current frame |
 | `Space` | Play / Pause |
 | `←` / `→` | Step one frame back / forward |
+| `Del` / `Backspace` | Delete the current frame's annotation |
+| `Esc` | Clear the box selection |
+| `R` | Jump to a random unlabeled frame |
+| `P` | Save a frame snapshot (SVG / PDF / PNG) |
 
 ## Labeling mode (custom behavior classes)
 
@@ -212,14 +218,14 @@ Useful options: `--model` to start from other weights (e.g. an existing fly mode
 
 ## Export video
 
-Click **Export Video…** (next to **Save Frame**) to render a segment of the current video to `.mp4` with overlays baked in.
+Click **Export…** in the toolbar (or **File → Export Video…**) to render a segment of the current video to `.mp4` with overlays baked in.
 
 Options in the dialog:
 - **Output file** — auto-named from your settings (e.g. `myvideo_f0-36000_q8_s100_pa.mp4`). Edit freely or click **Browse…** to pick a path.
 - **Quality** — 1 (small file) to 10 (high quality). Maps to H.264 CRF 32–15 when FFmpeg is available.
 - **Output scale** — 0.1–1.0 multiplier of the source resolution.
 - **Frame range** — export a segment instead of the whole file.
-- **Include predictions** / **Include annotations** — toggle the green (model) and cyan (user-corrected) boxes independently. Uncheck both for a clean export.
+- **Include predictions** / **Include annotations** — toggle the green (model) and amber (user-corrected) boxes independently; in labeling mode, labels use their class colors. Uncheck both for a clean export.
 - **Render as motion heatmap** — bakes the same 6-frame motion heatmap used in the viewer into the output.
 
 Encoding runs in a background thread so the main viewer stays responsive; a progress bar shows frame-by-frame progress. Full-video exports longer than 20 minutes prompt for confirmation.

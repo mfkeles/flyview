@@ -22,237 +22,18 @@ from trackviz.io.labels import (
 )
 from trackviz.io.predictions import Detection, Predictions
 from trackviz.io.project import Project, ProjectError, load_project, write_project_template
-from trackviz.render.overlay import OverlayStyle, draw_overlays
+from trackviz.render.overlay import OverlayStyle
+
+from trackviz.gui import theme
+from trackviz.gui.canvas import InteractiveImageWidget, OverlaySpec  # noqa: F401  (re-exported)
+from trackviz.gui.sidebar import AnnotationEntry, AnnotationList, ClassEntry, ClassPalette
+from trackviz.gui.timeline import TimelineSlider
 
 # BGR colors
 _COLOR_ORIGINAL = (0, 255, 0)    # green — model predictions
 _COLOR_CORRECTION = (0, 200, 255)  # cyan  — user corrections
-_HANDLE_RADIUS = 7  # px in label space
 
-# ---------------------------------------------------------------------------
-# Dark stylesheet
-# ---------------------------------------------------------------------------
-_STYLESHEET = """
-/* ── Base ─────────────────────────────────────────────────────────── */
-QMainWindow, QWidget {
-    background-color: #1a1b2e;
-    color: #dde1f0;
-    font-family: "Inter", "Segoe UI", "SF Pro Text", sans-serif;
-    font-size: 13px;
-}
-
-/* ── Video panel ──────────────────────────────────────────────────── */
-QWidget#videoPanel {
-    background-color: #1a1b2e;
-}
-
-/* ── Right sidebar ────────────────────────────────────────────────── */
-QWidget#sidePanel {
-    background-color: #21223a;
-    border-left: 1px solid #383958;
-}
-
-/* ── Buttons ──────────────────────────────────────────────────────── */
-QPushButton {
-    background-color: #2e3052;
-    color: #dde1f0;
-    border: 1px solid #454772;
-    border-radius: 6px;
-    padding: 5px 14px;
-    min-height: 28px;
-}
-QPushButton:hover  { background-color: #383b68; border-color: #6870b0; }
-QPushButton:pressed { background-color: #252747; }
-QPushButton:disabled { color: #555878; border-color: #2e3052; }
-
-/* Primary action */
-QPushButton#btnLabel {
-    background-color: #3d5fcc;
-    border-color: #5578e0;
-    color: #ffffff;
-    font-weight: 600;
-}
-QPushButton#btnLabel:hover  { background-color: #4a6fe0; }
-QPushButton#btnLabel:pressed { background-color: #2e4fb8; }
-
-/* Play */
-QPushButton#btnPlay {
-    background-color: #1f5c3a;
-    border-color: #2e8c58;
-    color: #a6e3c1;
-    font-weight: 600;
-    min-width: 72px;
-}
-QPushButton#btnPlay:hover  { background-color: #266b45; }
-QPushButton#btnPlay:pressed { background-color: #184d30; }
-
-/* Pause */
-QPushButton#btnPause {
-    background-color: #5c3a10;
-    border-color: #8c6020;
-    color: #f5c07a;
-    font-weight: 600;
-    min-width: 72px;
-}
-QPushButton#btnPause:hover  { background-color: #6e4614; }
-QPushButton#btnPause:pressed { background-color: #4a2e0c; }
-
-/* Step buttons */
-QPushButton#btnStep {
-    background-color: #2a2b48;
-    border-color: #454772;
-    min-width: 32px;
-    padding: 5px 8px;
-    font-size: 14px;
-}
-QPushButton#btnStep:hover { background-color: #383b68; }
-
-/* Delete — danger tint */
-QPushButton#btnDelete {
-    background-color: #4a1e2a;
-    border-color: #7a3040;
-    color: #f0a0b0;
-}
-QPushButton#btnDelete:hover  { background-color: #5c2535; }
-QPushButton#btnDelete:pressed { background-color: #3d1820; }
-
-/* Jump */
-QPushButton#btnJump {
-    min-width: 52px;
-    padding: 5px 10px;
-}
-
-/* ── Slider ───────────────────────────────────────────────────────── */
-QSlider::groove:horizontal {
-    height: 4px;
-    background: #383958;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal {
-    background: #4a6fe0;
-    border-radius: 2px;
-}
-QSlider::handle:horizontal {
-    background: #7a9ef5;
-    border: 2px solid #4a6fe0;
-    width: 14px;
-    height: 14px;
-    margin: -5px 0;
-    border-radius: 7px;
-}
-QSlider::handle:horizontal:hover { background: #a0bcff; }
-
-/* ── CheckBox ─────────────────────────────────────────────────────── */
-QCheckBox {
-    spacing: 8px;
-    color: #c0c4e0;
-}
-QCheckBox::indicator {
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
-    border: 1px solid #545878;
-    background: #2a2b48;
-}
-QCheckBox::indicator:checked {
-    background-color: #4a6fe0;
-    border-color: #4a6fe0;
-    image: url(none);
-}
-QCheckBox::indicator:hover { border-color: #7a9ef5; }
-
-/* ── ComboBox ─────────────────────────────────────────────────────── */
-QComboBox {
-    background-color: #2a2b48;
-    border: 1px solid #454772;
-    border-radius: 6px;
-    padding: 4px 10px;
-    min-height: 26px;
-    color: #dde1f0;
-}
-QComboBox:hover { border-color: #6870b0; }
-QComboBox::drop-down {
-    border: none;
-    width: 22px;
-}
-QComboBox::down-arrow {
-    width: 10px;
-    height: 10px;
-}
-QComboBox QAbstractItemView {
-    background-color: #2a2b48;
-    border: 1px solid #454772;
-    selection-background-color: #3d5fcc;
-    color: #dde1f0;
-    padding: 2px;
-}
-
-/* ── SpinBox ──────────────────────────────────────────────────────── */
-QSpinBox {
-    background-color: #2a2b48;
-    border: 1px solid #454772;
-    border-radius: 6px;
-    padding: 4px 8px;
-    color: #dde1f0;
-    min-height: 26px;
-}
-QSpinBox:hover { border-color: #6870b0; }
-
-/* ── List widget ──────────────────────────────────────────────────── */
-QListWidget {
-    background-color: #1e1f36;
-    border: 1px solid #383958;
-    border-radius: 6px;
-    outline: none;
-    padding: 2px;
-}
-QListWidget::item {
-    padding: 5px 8px;
-    border-radius: 4px;
-    color: #c8cce8;
-}
-QListWidget::item:hover     { background-color: #2a2b48; }
-QListWidget::item:selected  {
-    background-color: #3d5fcc;
-    color: #ffffff;
-}
-
-/* ── Labels ───────────────────────────────────────────────────────── */
-QLabel#sectionHeader {
-    color: #8890cc;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-}
-QLabel#frameCounter {
-    color: #8890cc;
-    font-size: 12px;
-    font-family: monospace;
-    min-width: 48px;
-}
-QLabel#savedInfo {
-    font-size: 12px;
-    color: #8890cc;
-}
-
-/* ── Separator ────────────────────────────────────────────────────── */
-QFrame[frameShape="4"],
-QFrame[frameShape="5"] {
-    color: #383958;
-    max-height: 1px;
-    border: none;
-    background: #383958;
-}
-
-/* ── Status bar ───────────────────────────────────────────────────── */
-QStatusBar {
-    background-color: #14152a;
-    color: #6870b0;
-    font-size: 12px;
-    border-top: 1px solid #2e2f50;
-}
-"""
+_VIDEO_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv", ".m4v"}
 
 
 def _bgr_to_qimage(img_bgr: np.ndarray) -> QtGui.QImage:
@@ -260,425 +41,6 @@ def _bgr_to_qimage(img_bgr: np.ndarray) -> QtGui.QImage:
     h, w = img_rgb.shape[:2]
     bytes_per_line = 3 * w
     return QtGui.QImage(img_rgb.data, w, h, bytes_per_line, QtGui.QImage.Format_RGB888).copy()
-
-
-# ---------------------------------------------------------------------------
-# Interactive image widget
-# ---------------------------------------------------------------------------
-
-class InteractiveImageWidget(QtWidgets.QLabel):
-    """QLabel subclass that handles mouse interactions for bbox editing.
-
-    The widget stores the *base* pixmap (frame + original overlays already
-    baked in by cv2) and draws selection handles / rubber-band on top via
-    paintEvent without re-encoding the frame on every mouse move.
-    """
-
-    # Emitted when the user finishes drawing a new box (image-space coords).
-    box_drawn = QtCore.Signal(list)  # [x1, y1, x2, y2]
-
-    # Emitted when the user selects an existing box.
-    # kind = 'det' | 'corr', idx = index into the respective list
-    box_selected = QtCore.Signal(str, int)
-
-    # Emitted when edit mode changes
-    edit_mode_changed = QtCore.Signal(bool)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAlignment(QtCore.Qt.AlignCenter)
-        self.setMinimumSize(640, 360)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
-        self.setAutoFillBackground(True)
-        pal = self.palette()
-        pal.setColor(self.backgroundRole(), QtGui.QColor("#000000"))
-        self.setPalette(pal)
-        self.setFocusPolicy(QtCore.Qt.StrongFocus)
-
-        self._edit_mode = False
-
-        # Current-frame data (image-space coordinates)
-        self._img_w: int = 1
-        self._img_h: int = 1
-        self._detections: List[Detection] = []
-        self._corrections: List[dict] = []  # [{bbox:[x1,y1,x2,y2], cls:int}]
-
-        # Selection / drag state
-        self._selected: Optional[Tuple[str, int]] = None  # ('det'|'corr', idx)
-        self._drag_op: Optional[str] = None  # 'move' | 'resize_TL' | ... | None
-        self._drag_anchor_img: Optional[QtCore.QPointF] = None  # img-space mouse pos at drag start
-        self._drag_bbox_start: Optional[List[float]] = None  # [x1,y1,x2,y2] at drag start
-
-        # New-box drawing state
-        self._drawing = False
-        self._draw_start_img: Optional[QtCore.QPointF] = None
-        self._draw_current_img: Optional[QtCore.QPointF] = None
-
-        # The "pending" bbox that was drawn/selected but not yet saved
-        self._pending_bbox: Optional[List[float]] = None  # image coords
-        self._pending_kind: Optional[str] = None  # 'new' | 'det' | 'corr'
-        self._pending_idx: Optional[int] = None   # only for 'corr'
-
-    # ------------------------------------------------------------------
-    # Public API called by TrackVizWindow
-    # ------------------------------------------------------------------
-
-    def set_edit_mode(self, enabled: bool) -> None:
-        self._edit_mode = enabled
-        if not enabled:
-            self._reset_interaction()
-        self.update()
-
-    def set_frame_data(
-        self,
-        qimg: QtGui.QImage,
-        img_w: int,
-        img_h: int,
-        detections: List[Detection],
-        corrections: List[dict],
-    ) -> None:
-        """Called each time the frame changes."""
-        self._img_w = img_w
-        self._img_h = img_h
-        self._orig_qimage = qimg  # keep original for re-scaling on resize
-        self._detections = detections
-        self._corrections = corrections
-        self._reset_interaction()
-        self._update_scaled_pixmap()
-
-    def _update_scaled_pixmap(self) -> None:
-        """Scale the stored image to fit the label (aspect-ratio preserved) and set it."""
-        if not hasattr(self, "_orig_qimage") or self._orig_qimage is None:
-            return
-        lw, lh = self.width(), self.height()
-        if lw <= 0 or lh <= 0:
-            return
-        pix = QtGui.QPixmap.fromImage(self._orig_qimage).scaled(
-            lw, lh, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation
-        )
-        self.setPixmap(pix)
-
-    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._update_scaled_pixmap()
-
-    def get_pending(self) -> Tuple[Optional[List[float]], Optional[str], Optional[int]]:
-        """Return (bbox_xyxy, kind, idx) of the pending (not-yet-saved) selection."""
-        return self._pending_bbox, self._pending_kind, self._pending_idx
-
-    def clear_pending(self) -> None:
-        self._pending_bbox = None
-        self._pending_kind = None
-        self._pending_idx = None
-        self._selected = None
-        self.update()
-
-    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
-        if event.key() == QtCore.Qt.Key_Escape:
-            self.clear_pending()
-            event.accept()
-        else:
-            super().keyPressEvent(event)
-
-    # ------------------------------------------------------------------
-    # Coordinate helpers
-    # ------------------------------------------------------------------
-
-    def _get_pixmap_rect(self) -> QtCore.QRect:
-        """Return the rect occupied by the (already-scaled) pixmap inside the label."""
-        pix = self.pixmap()
-        if pix is None or pix.isNull():
-            return QtCore.QRect(0, 0, self.width(), self.height())
-        pw, ph = pix.width(), pix.height()
-        lw, lh = self.width(), self.height()
-        ox = (lw - pw) // 2
-        oy = (lh - ph) // 2
-        return QtCore.QRect(ox, oy, pw, ph)
-
-    def _to_img(self, pt: QtCore.QPointF) -> QtCore.QPointF:
-        """Convert label-space point to image-space point."""
-        r = self._get_pixmap_rect()
-        if r.width() == 0 or r.height() == 0:
-            return pt
-        sx = self._img_w / r.width()
-        sy = self._img_h / r.height()
-        return QtCore.QPointF((pt.x() - r.x()) * sx, (pt.y() - r.y()) * sy)
-
-    def _to_label(self, pt: QtCore.QPointF) -> QtCore.QPointF:
-        """Convert image-space point to label-space point."""
-        r = self._get_pixmap_rect()
-        if self._img_w == 0 or self._img_h == 0:
-            return pt
-        sx = r.width() / self._img_w
-        sy = r.height() / self._img_h
-        return QtCore.QPointF(r.x() + pt.x() * sx, r.y() + pt.y() * sy)
-
-    def _bbox_to_label(self, bbox: List[float]) -> QtCore.QRectF:
-        tl = self._to_label(QtCore.QPointF(bbox[0], bbox[1]))
-        br = self._to_label(QtCore.QPointF(bbox[2], bbox[3]))
-        return QtCore.QRectF(tl, br)
-
-    # ------------------------------------------------------------------
-    # Handle positions (8 handles: 4 corners + 4 edge midpoints)
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _handle_positions(rect: QtCore.QRectF) -> Dict[str, QtCore.QPointF]:
-        cx = (rect.left() + rect.right()) / 2
-        cy = (rect.top() + rect.bottom()) / 2
-        return {
-            "TL": QtCore.QPointF(rect.left(), rect.top()),
-            "TC": QtCore.QPointF(cx, rect.top()),
-            "TR": QtCore.QPointF(rect.right(), rect.top()),
-            "ML": QtCore.QPointF(rect.left(), cy),
-            "MR": QtCore.QPointF(rect.right(), cy),
-            "BL": QtCore.QPointF(rect.left(), rect.bottom()),
-            "BC": QtCore.QPointF(cx, rect.bottom()),
-            "BR": QtCore.QPointF(rect.right(), rect.bottom()),
-        }
-
-    def _hit_handle(self, pos: QtCore.QPointF, rect: QtCore.QRectF) -> Optional[str]:
-        for name, hpt in self._handle_positions(rect).items():
-            dx = pos.x() - hpt.x()
-            dy = pos.y() - hpt.y()
-            if dx * dx + dy * dy <= _HANDLE_RADIUS ** 2:
-                return name
-        return None
-
-    # ------------------------------------------------------------------
-    # Hit testing on detections
-    # ------------------------------------------------------------------
-
-    def _hit_test(self, pos_label: QtCore.QPointF):
-        """Return (kind, idx, handle_name|None) of the topmost hit, or None.
-
-        The pending box is checked first because it may have been dragged away
-        from its original stored position — we must use its current visual location.
-        """
-        # Pending box takes priority (it reflects the current visual position after any drag)
-        if self._pending_bbox and len(self._pending_bbox) == 4:
-            b = self._pending_bbox
-            rx1, ry1 = min(b[0], b[2]), min(b[1], b[3])
-            rx2, ry2 = max(b[0], b[2]), max(b[1], b[3])
-            r = self._bbox_to_label([rx1, ry1, rx2, ry2])
-            h = self._hit_handle(pos_label, r)
-            if h:
-                return self._pending_kind, self._pending_idx, h
-            if r.contains(pos_label):
-                return self._pending_kind, self._pending_idx, None
-
-        # Check corrections (they visually sit on top of original detections)
-        for i, corr in reversed(list(enumerate(self._corrections))):
-            r = self._bbox_to_label(corr["bbox"])
-            h = self._hit_handle(pos_label, r)
-            if h:
-                return "corr", i, h
-            if r.contains(pos_label):
-                return "corr", i, None
-        # Then original detections
-        for i, det in reversed(list(enumerate(self._detections))):
-            r = self._bbox_to_label(
-                [det.bbox_xyxy[0], det.bbox_xyxy[1], det.bbox_xyxy[2], det.bbox_xyxy[3]]
-            )
-            h = self._hit_handle(pos_label, r)
-            if h:
-                return "det", i, h
-            if r.contains(pos_label):
-                return "det", i, None
-        return None
-
-    def _get_bbox(self, kind: str, idx: int) -> List[float]:
-        if kind == "corr":
-            return list(self._corrections[idx]["bbox"])
-        det = self._detections[idx]
-        return [det.bbox_xyxy[0], det.bbox_xyxy[1], det.bbox_xyxy[2], det.bbox_xyxy[3]]
-
-    def _get_cls(self, kind: str, idx: int) -> Optional[int]:
-        if kind == "corr":
-            return self._corrections[idx].get("cls")
-        return self._detections[idx].cls
-
-    # ------------------------------------------------------------------
-    # Mouse events
-    # ------------------------------------------------------------------
-
-    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
-        if not self._edit_mode:
-            super().mousePressEvent(event)
-            return
-        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
-        hit = self._hit_test(pos)
-        if hit:
-            kind, idx, handle = hit
-            self._selected = (kind, idx)
-            self._drag_anchor_img = self._to_img(pos)
-            self._drag_op = f"resize_{handle}" if handle else "move"
-            self._drawing = False
-
-            # If the hit landed on the already-pending item, use its current
-            # (possibly dragged) position as the drag start, not the stale
-            # stored coords — this is what allows multiple adjustments in a row.
-            if (
-                self._pending_bbox is not None
-                and kind == self._pending_kind
-                and idx == self._pending_idx
-            ):
-                self._drag_bbox_start = list(self._pending_bbox)
-            else:
-                self._drag_bbox_start = self._get_bbox(kind, idx)
-                self._pending_bbox = list(self._drag_bbox_start)
-                self._pending_kind = kind
-                self._pending_idx = idx if kind == "corr" else None
-                # Only notify the parent for a genuinely new selection
-                if kind in ("det", "corr"):
-                    self.box_selected.emit(kind, idx)
-        else:
-            # Start drawing a new box
-            self._selected = None
-            self._pending_bbox = None
-            self._pending_kind = None
-            self._pending_idx = None
-            self._drag_op = None
-            self._drawing = True
-            self._draw_start_img = self._to_img(pos)
-            self._draw_current_img = self._draw_start_img
-        self.update()
-
-    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
-        if not self._edit_mode:
-            super().mouseMoveEvent(event)
-            return
-        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
-        img_pos = self._to_img(pos)
-
-        if self._drawing and self._draw_start_img is not None:
-            self._draw_current_img = img_pos
-            self.update()
-            return
-
-        if self._drag_op and self._drag_anchor_img and self._drag_bbox_start:
-            dx = img_pos.x() - self._drag_anchor_img.x()
-            dy = img_pos.y() - self._drag_anchor_img.y()
-            b = list(self._drag_bbox_start)
-            op = self._drag_op
-
-            if op == "move":
-                w = b[2] - b[0]
-                h = b[3] - b[1]
-                nx1 = b[0] + dx
-                ny1 = b[1] + dy
-                b = [nx1, ny1, nx1 + w, ny1 + h]
-            else:
-                handle = op.replace("resize_", "")
-                if "L" in handle:
-                    b[0] = b[0] + dx
-                if "R" in handle:
-                    b[2] = b[2] + dx
-                if "T" in handle:
-                    b[1] = b[1] + dy
-                if "B" in handle:
-                    b[3] = b[3] + dy
-
-            # Clamp to image bounds
-            b[0] = max(0.0, min(float(self._img_w - 1), b[0]))
-            b[1] = max(0.0, min(float(self._img_h - 1), b[1]))
-            b[2] = max(0.0, min(float(self._img_w - 1), b[2]))
-            b[3] = max(0.0, min(float(self._img_h - 1), b[3]))
-            self._pending_bbox = b
-            self.update()
-
-    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
-        if not self._edit_mode:
-            super().mouseReleaseEvent(event)
-            return
-        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
-        img_pos = self._to_img(pos)
-
-        if self._drawing:
-            self._drawing = False
-            if self._draw_start_img:
-                x1 = min(self._draw_start_img.x(), img_pos.x())
-                y1 = min(self._draw_start_img.y(), img_pos.y())
-                x2 = max(self._draw_start_img.x(), img_pos.x())
-                y2 = max(self._draw_start_img.y(), img_pos.y())
-                # Clamp
-                x1 = max(0.0, min(float(self._img_w - 1), x1))
-                y1 = max(0.0, min(float(self._img_h - 1), y1))
-                x2 = max(0.0, min(float(self._img_w - 1), x2))
-                y2 = max(0.0, min(float(self._img_h - 1), y2))
-                if x2 - x1 > 4 and y2 - y1 > 4:
-                    self._pending_bbox = [x1, y1, x2, y2]
-                    self._pending_kind = "new"
-                    self._pending_idx = None
-                    self.box_drawn.emit(self._pending_bbox)
-            self._draw_start_img = None
-            self._draw_current_img = None
-            self.update()
-            return
-
-        self._drag_op = None
-        self._drag_anchor_img = None
-        self._drag_bbox_start = None
-        self.update()
-
-    # ------------------------------------------------------------------
-    # Painting
-    # ------------------------------------------------------------------
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        super().paintEvent(event)  # draws the pixmap
-        if not self._edit_mode:
-            return
-
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-
-        # Draw the pending/selected bbox with handles
-        if self._pending_bbox and len(self._pending_bbox) == 4:
-            b = self._pending_bbox
-            # Ensure valid order for display
-            rx1, ry1 = min(b[0], b[2]), min(b[1], b[3])
-            rx2, ry2 = max(b[0], b[2]), max(b[1], b[3])
-            rect = self._bbox_to_label([rx1, ry1, rx2, ry2])
-            color = QtGui.QColor(0, 200, 255)
-            pen = QtGui.QPen(color, 2, QtCore.Qt.DashLine)
-            painter.setPen(pen)
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawRect(rect)
-            # Draw handles
-            handle_brush = QtGui.QBrush(color)
-            painter.setBrush(handle_brush)
-            painter.setPen(QtCore.Qt.NoPen)
-            for hpt in self._handle_positions(rect).values():
-                painter.drawEllipse(hpt, _HANDLE_RADIUS, _HANDLE_RADIUS)
-
-        # Draw rubber-band for new box being drawn
-        if self._drawing and self._draw_start_img and self._draw_current_img:
-            tl = self._to_label(self._draw_start_img)
-            br = self._to_label(self._draw_current_img)
-            rect = QtCore.QRectF(tl, br).normalized()
-            pen = QtGui.QPen(QtGui.QColor(255, 255, 0), 1, QtCore.Qt.DashLine)
-            painter.setPen(pen)
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawRect(rect)
-
-        painter.end()
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _reset_interaction(self) -> None:
-        self._selected = None
-        self._drag_op = None
-        self._drag_anchor_img = None
-        self._drag_bbox_start = None
-        self._drawing = False
-        self._draw_start_img = None
-        self._draw_current_img = None
-        self._pending_bbox = None
-        self._pending_kind = None
-        self._pending_idx = None
 
 
 # ---------------------------------------------------------------------------
@@ -769,9 +131,11 @@ class TrackVizWindow(QtWidgets.QMainWindow):
     ):
         super().__init__()
         self.setWindowTitle("trackviz")
+        self.setWindowIcon(theme.app_icon())
         self.setAcceptDrops(True)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.setStyleSheet(_STYLESHEET)
+        self.setStyleSheet(theme.STYLESHEET)
+        self.setMinimumSize(980, 620)
 
         self.video: Optional[VideoReader] = None
         self.preds: Optional[Predictions] = None
@@ -779,167 +143,55 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self.playback_fps = 30.0
         self.max_frames = 0
 
-        # ── Root layout ───────────────────────────────────────────────
+        # State used while building widgets
+        self.project: Optional[Project] = None
+        self._class_names: List[str] = []
+        self.behavior_names: List[str] = []
+
         central = QtWidgets.QWidget()
         self.setCentralWidget(central)
-        main_h_layout = QtWidgets.QHBoxLayout(central)
-        main_h_layout.setContentsMargins(0, 0, 0, 0)
-        main_h_layout.setSpacing(0)
+        root = QtWidgets.QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header())
 
-        # ── Left panel ────────────────────────────────────────────────
-        left_panel = QtWidgets.QWidget()
-        left_panel.setObjectName("videoPanel")
-        v = QtWidgets.QVBoxLayout(left_panel)
-        v.setContentsMargins(12, 12, 12, 8)
-        v.setSpacing(8)
-        main_h_layout.addWidget(left_panel, stretch=3)
+        body = QtWidgets.QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        root.addLayout(body, stretch=1)
 
-        # Image area — pure black background for letterboxing
+        # ── Stage: canvas + timeline + transport ──────────────────────
+        stage = QtWidgets.QWidget()
+        stage.setObjectName("stage")
+        stage_l = QtWidgets.QVBoxLayout(stage)
+        stage_l.setContentsMargins(0, 0, 0, 0)
+        stage_l.setSpacing(0)
         self.image_label = InteractiveImageWidget()
-        self.image_label.setStyleSheet("background-color: #000000; border-radius: 6px;")
-        v.addWidget(self.image_label, stretch=1)
+        stage_l.addWidget(self.image_label, stretch=1)
+        stage_l.addWidget(self._build_transport())
+        body.addWidget(stage, stretch=1)
 
-        # Transport controls row
-        controls = QtWidgets.QHBoxLayout()
-        controls.setSpacing(6)
-
-        self.btn_prev = QtWidgets.QPushButton("◀")
-        self.btn_prev.setObjectName("btnStep")
-        self.btn_prev.setFixedWidth(36)
-        self.btn_toggle_play = QtWidgets.QPushButton("▶  Play")
-        self.btn_toggle_play.setObjectName("btnPlay")
-        self.btn_next = QtWidgets.QPushButton("▶")
-        self.btn_next.setObjectName("btnStep")
-        self.btn_next.setFixedWidth(36)
-        controls.addWidget(self.btn_prev)
-        controls.addWidget(self.btn_toggle_play)
-        controls.addWidget(self.btn_next)
-
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.slider.setMinimum(0)
-        self.slider.setMaximum(0)
-        self.slider.setSingleStep(1)
-        self.slider.setPageStep(10)
-        controls.addWidget(self.slider, stretch=1)
-
-        self.lbl_frame = QtWidgets.QLabel("0 / 0")
-        self.lbl_frame.setObjectName("frameCounter")
-        self.lbl_frame.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-        self.lbl_frame.setMinimumWidth(70)
-        controls.addWidget(self.lbl_frame)
-
-        self.jump_box = QtWidgets.QSpinBox()
-        self.jump_box.setRange(0, 0)
-        self.jump_box.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
-        self.jump_box.setFixedWidth(72)
-        self.jump_btn = QtWidgets.QPushButton("Go")
-        self.jump_btn.setObjectName("btnJump")
-        self.jump_btn.setFixedWidth(44)
-        controls.addWidget(self.jump_box)
-        controls.addWidget(self.jump_btn)
-
-        self.btn_scramble = QtWidgets.QPushButton("Scramble  [R]")
-        self.btn_scramble.setObjectName("btnJump")
-        self.btn_scramble.setToolTip("Jump to a random unlabeled frame")
-        controls.addWidget(self.btn_scramble)
-        v.addLayout(controls)
-
-        # Options row
-        opts = QtWidgets.QHBoxLayout()
-        opts.setSpacing(16)
-        self.chk_overlay = QtWidgets.QCheckBox("Overlay")
-        self.chk_overlay.setChecked(True)
-        self.chk_heatmap = QtWidgets.QCheckBox("Heatmap")
-        self.chk_heatmap.setChecked(False)
-        self.chk_edit = QtWidgets.QCheckBox("Edit Mode")
-        self.chk_edit.setChecked(False)
-        opts.addWidget(self.chk_overlay)
-        opts.addWidget(self.chk_heatmap)
-        opts.addWidget(self.chk_edit)
-        opts.addStretch()
-        self.btn_snapshot = QtWidgets.QPushButton("Save Frame  [P]")
-        self.btn_snapshot.setObjectName("btnSnapshot")
-        opts.addWidget(self.btn_snapshot)
-        self.btn_export_video = QtWidgets.QPushButton("Export Video…")
-        self.btn_export_video.setObjectName("btnExport")
-        opts.addWidget(self.btn_export_video)
-        v.addLayout(opts)
-
-        # Behavior / save row
-        save_row = QtWidgets.QHBoxLayout()
-        save_row.setSpacing(8)
-        lbl_behavior = QtWidgets.QLabel("Behavior")
-        lbl_behavior.setObjectName("sectionHeader")
-        self.combo_classes = QtWidgets.QComboBox()
-        self.combo_classes.setMinimumWidth(160)
-        self.btn_label = QtWidgets.QPushButton("Save  [S]")
-        self.btn_label.setObjectName("btnLabel")
-        self.lbl_saved_info = QtWidgets.QLabel("")
-        self.lbl_saved_info.setObjectName("savedInfo")
-        save_row.addWidget(lbl_behavior)
-        save_row.addWidget(self.combo_classes, stretch=1)
-        save_row.addWidget(self.btn_label)
-        save_row.addWidget(self.lbl_saved_info)
-        v.addLayout(save_row)
-
-        # ── Right sidebar ─────────────────────────────────────────────
-        right_panel = QtWidgets.QWidget()
-        right_panel.setObjectName("sidePanel")
-        right_panel.setFixedWidth(280)
-        v_right = QtWidgets.QVBoxLayout(right_panel)
-        v_right.setContentsMargins(12, 14, 12, 12)
-        v_right.setSpacing(8)
-        main_h_layout.addWidget(right_panel)
-
-        lbl_anno_header = QtWidgets.QLabel("ANNOTATIONS")
-        lbl_anno_header.setObjectName("sectionHeader")
-        v_right.addWidget(lbl_anno_header)
-
-        self.list_annotations = QtWidgets.QListWidget()
-        self.list_annotations.setAlternatingRowColors(False)
-        v_right.addWidget(self.list_annotations, stretch=1)
-
-        self.btn_delete_anno = QtWidgets.QPushButton("Delete Selected")
-        self.btn_delete_anno.setObjectName("btnDelete")
-        v_right.addWidget(self.btn_delete_anno)
-
-        v_right.addWidget(_hsep())
-
-        lbl_counts_header = QtWidgets.QLabel("PER-CLASS COUNTS")
-        lbl_counts_header.setObjectName("sectionHeader")
-        v_right.addWidget(lbl_counts_header)
-
-        # Rows are (re)built by _apply_class_set() whenever the class set changes.
-        self._counts_container = QtWidgets.QWidget()
-        self._counts_grid = QtWidgets.QGridLayout(self._counts_container)
-        self._counts_grid.setContentsMargins(0, 0, 0, 0)
-        self._counts_grid.setHorizontalSpacing(8)
-        self._counts_grid.setVerticalSpacing(2)
-        self._counts_grid.setColumnStretch(0, 1)
-        self._class_count_name_labels: List[QtWidgets.QLabel] = []
-        self._class_count_value_labels: List[QtWidgets.QLabel] = []
-        self.lbl_total_count = QtWidgets.QLabel("0")
-        v_right.addWidget(self._counts_container)
-
-        v_right.addWidget(_hsep())
-
-        self.lbl_edit_hint = QtWidgets.QLabel()
-        self.lbl_edit_hint.setWordWrap(True)
-        self.lbl_edit_hint.setStyleSheet("color: #555878; font-size: 11px;")
-        v_right.addWidget(self.lbl_edit_hint)
+        body.addWidget(self._build_sidebar())
 
         # ── Menu ──────────────────────────────────────────────────────
         file_menu = self.menuBar().addMenu("&File")
+        act_open_video = file_menu.addAction("Open Video…")
+        act_open_video.setShortcut(QtGui.QKeySequence.Open)
+        act_open_video.triggered.connect(self._on_open_video)
+        file_menu.addSeparator()
         act_open_project = file_menu.addAction("Open Project…")
         act_open_project.triggered.connect(self._on_open_project)
         act_new_project = file_menu.addAction("New Project…")
         act_new_project.triggered.connect(self._on_new_project)
         self.act_close_project = file_menu.addAction("Close Project")
         self.act_close_project.triggered.connect(lambda: self.set_project(None))
+        file_menu.addSeparator()
+        act_snapshot = file_menu.addAction("Save Frame Snapshot…")
+        act_snapshot.triggered.connect(self._save_frame_snapshot)
+        act_export = file_menu.addAction("Export Video…")
+        act_export.triggered.connect(self._on_export_video)
 
         # ── State ─────────────────────────────────────────────────────
-        self.project: Optional[Project] = None
-        self._class_names: List[str] = []
         self._playing = False
         self._current_frame = 0
         self._annotations: Dict[str, dict] = {}
@@ -954,21 +206,27 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self.btn_prev.clicked.connect(lambda: self.step(-1))
         self.btn_next.clicked.connect(lambda: self.step(+1))
         self.slider.valueChanged.connect(self.set_frame)
-        self.chk_overlay.stateChanged.connect(lambda: self.set_frame(self._current_frame, force=True))
-        self.chk_heatmap.stateChanged.connect(lambda: self.set_frame(self._current_frame, force=True))
-        self.jump_btn.clicked.connect(lambda: self.set_frame(self.jump_box.value()))
+        self.chk_overlay.toggled.connect(lambda: self.set_frame(self._current_frame, force=True))
+        self.chk_heatmap.toggled.connect(lambda: self.set_frame(self._current_frame, force=True))
+        self.jump_box.editingFinished.connect(self._on_jump)
         self.btn_scramble.clicked.connect(self._scramble_to_unlabeled)
         self.btn_label.clicked.connect(self._save_annotation)
         self.btn_delete_anno.clicked.connect(self._delete_annotation)
         self.btn_snapshot.clicked.connect(self._save_frame_snapshot)
         self.btn_export_video.clicked.connect(self._on_export_video)
-        self.list_annotations.itemDoubleClicked.connect(self._on_anno_clicked)
-        self.chk_edit.stateChanged.connect(self._on_edit_mode_changed)
+        self.list_annotations.frame_activated.connect(self.set_frame)
+        self.list_annotations.itemSelectionChanged.connect(self._sync_delete_button)
+        self.chk_edit.toggled.connect(self._on_edit_mode_changed)
+        self.combo_classes.currentIndexChanged.connect(self._on_class_changed)
         self.image_label.box_drawn.connect(self._on_box_drawn)
         self.image_label.box_selected.connect(self._on_box_selected)
 
         # ── Status bar ────────────────────────────────────────────────
         self._status_bar = self.statusBar()
+        self._status_bar.setSizeGripEnabled(False)
+        self.lbl_meta = QtWidgets.QLabel("")
+        self.lbl_meta.setObjectName("statusMeta")
+        self._status_bar.addPermanentWidget(self.lbl_meta)
         self._status_bar.showMessage("Ready — drag a video file to load.")
 
         self._apply_class_set()
@@ -976,10 +234,189 @@ class TrackVizWindow(QtWidgets.QMainWindow):
             self.set_project(project)
 
         self._show_blank()
+        self._sync_video_controls()
         if video_path is not None and preds is not None:
             self.load_video_and_predictions(video_path, preds)
             if not self.cfg.start_paused:
                 self.play()
+
+    # ------------------------------------------------------------------
+    # Layout builders
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _tool_button(icon_name: str, tip: str, *, text: str = "", checkable: bool = False,
+                     object_name: str = "iconButton") -> QtWidgets.QToolButton:
+        btn = QtWidgets.QToolButton()
+        btn.setObjectName(object_name)
+        btn.setIcon(theme.icon(icon_name, theme.TEXT_2, checked_color=theme.ACCENT if checkable else None))
+        btn.setIconSize(QtCore.QSize(16, 16))
+        btn.setToolTip(tip)
+        btn.setCheckable(checkable)
+        # Buttons never take keyboard focus, so Space/arrows/digits always
+        # reach the window shortcuts instead of activating the last-clicked button.
+        btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn.setCursor(QtCore.Qt.PointingHandCursor)
+        if text:
+            btn.setText(text)
+            btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        return btn
+
+    def _build_header(self) -> QtWidgets.QWidget:
+        bar = QtWidgets.QWidget()
+        bar.setObjectName("headerBar")
+        bar.setFixedHeight(48)
+        h = QtWidgets.QHBoxLayout(bar)
+        h.setContentsMargins(14, 0, 12, 0)
+        h.setSpacing(10)
+
+        logo = QtWidgets.QLabel()
+        logo.setPixmap(theme.app_icon().pixmap(QtCore.QSize(22, 22)))
+        h.addWidget(logo)
+        name = QtWidgets.QLabel("trackviz")
+        name.setObjectName("appName")
+        h.addWidget(name)
+        h.addWidget(theme.vsep())
+        self.lbl_file = QtWidgets.QLabel("No video")
+        self.lbl_file.setObjectName("fileName")
+        self.lbl_file.setMinimumWidth(80)
+        self.lbl_file.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        h.addWidget(self.lbl_file, stretch=1)
+        self.lbl_mode = QtWidgets.QLabel("VISUALIZATION")
+        self.lbl_mode.setObjectName("modeChip")
+        h.addWidget(self.lbl_mode, 0, QtCore.Qt.AlignVCenter)
+        h.addSpacing(6)
+
+        self.chk_overlay = self._tool_button("overlay", "Show model predictions", text="Overlay",
+                                             checkable=True, object_name="toggle")
+        self.chk_overlay.setChecked(True)
+        self.chk_heatmap = self._tool_button("heatmap", "Show a 6-frame motion heatmap", text="Heatmap",
+                                             checkable=True, object_name="toggle")
+        self.chk_edit = self._tool_button("edit", "Draw, select and adjust boxes", text="Edit",
+                                          checkable=True, object_name="toggle")
+        for b in (self.chk_overlay, self.chk_heatmap, self.chk_edit):
+            h.addWidget(b)
+        h.addWidget(theme.vsep())
+        self.btn_snapshot = self._tool_button("camera", "Save this frame as SVG / PDF / PNG  (P)",
+                                              text="Snapshot")
+        self.btn_export_video = self._tool_button("export", "Render a video with overlays", text="Export…")
+        h.addWidget(self.btn_snapshot)
+        h.addWidget(self.btn_export_video)
+        return bar
+
+    def _build_transport(self) -> QtWidgets.QWidget:
+        bar = QtWidgets.QWidget()
+        bar.setObjectName("transportBar")
+        v = QtWidgets.QVBoxLayout(bar)
+        v.setContentsMargins(12, 6, 12, 8)
+        v.setSpacing(4)
+
+        self.slider = TimelineSlider()
+        self.slider.setMinimum(0)
+        self.slider.setMaximum(0)
+        self.slider.setSingleStep(1)
+        self.slider.setPageStep(10)
+        v.addWidget(self.slider)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(6)
+        self.btn_prev = self._tool_button("step_back", "Previous frame  (←)")
+        self.btn_toggle_play = self._tool_button("play", "Play / pause  (Space)", object_name="playButton")
+        self.btn_toggle_play.setIcon(theme.icon("play", theme.CANVAS))
+        self.btn_next = self._tool_button("step_fwd", "Next frame  (→)")
+        row.addWidget(self.btn_prev)
+        row.addWidget(self.btn_toggle_play)
+        row.addWidget(self.btn_next)
+        row.addSpacing(10)
+
+        self.jump_box = QtWidgets.QSpinBox()
+        self.jump_box.setObjectName("frameBox")
+        self.jump_box.setRange(0, 0)
+        self.jump_box.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+        self.jump_box.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.jump_box.setFont(theme.mono_font(0, QtGui.QFont.DemiBold))
+        self.jump_box.setFixedWidth(84)
+        self.jump_box.setKeyboardTracking(False)
+        self.jump_box.setToolTip("Current frame — type a number and press Enter to jump")
+        row.addWidget(self.jump_box)
+        self.lbl_frame = QtWidgets.QLabel("/ —")
+        self.lbl_frame.setObjectName("frameTotal")
+        self.lbl_frame.setFont(theme.mono_font(0))
+        row.addWidget(self.lbl_frame)
+        row.addSpacing(8)
+        self.lbl_timecode = QtWidgets.QLabel("")
+        self.lbl_timecode.setObjectName("timecode")
+        self.lbl_timecode.setFont(theme.mono_font(-1))
+        row.addWidget(self.lbl_timecode)
+        row.addStretch(1)
+
+        self.btn_scramble = self._tool_button("shuffle", "Jump to a random unlabeled frame  (R)",
+                                              text="Random unlabeled")
+        row.addWidget(self.btn_scramble)
+        v.addLayout(row)
+        return bar
+
+    def _build_sidebar(self) -> QtWidgets.QWidget:
+        panel = QtWidgets.QWidget()
+        panel.setObjectName("sidePanel")
+        panel.setFixedWidth(304)
+        v = QtWidgets.QVBoxLayout(panel)
+        v.setContentsMargins(12, 14, 12, 12)
+        v.setSpacing(8)
+
+        hdr = QtWidgets.QHBoxLayout()
+        self.lbl_classes_header = theme.section_header("Behavior")
+        hdr.addWidget(self.lbl_classes_header)
+        hdr.addStretch(1)
+        v.addLayout(hdr)
+
+        self.combo_classes = ClassPalette()
+        v.addWidget(self.combo_classes)
+
+        self.lbl_saved_info = QtWidgets.QLabel("")
+        self.lbl_saved_info.setObjectName("frameState")
+        self.lbl_saved_info.setTextFormat(QtCore.Qt.RichText)
+        self.lbl_saved_info.setWordWrap(True)
+        v.addWidget(self.lbl_saved_info)
+
+        self.btn_label = QtWidgets.QPushButton("Save label")
+        self.btn_label.setObjectName("primary")
+        self.btn_label.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_label.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_label.setToolTip("Save the selected class (and box) for this frame  (S)")
+        v.addWidget(self.btn_label)
+
+        v.addSpacing(6)
+        v.addWidget(theme.hsep())
+        v.addSpacing(2)
+
+        hdr2 = QtWidgets.QHBoxLayout()
+        hdr2.addWidget(theme.section_header("Annotations"))
+        self.lbl_total_count = QtWidgets.QLabel("0")
+        self.lbl_total_count.setObjectName("sectionCount")
+        self.lbl_total_count.setFont(theme.mono_font(-1))
+        hdr2.addWidget(self.lbl_total_count)
+        hdr2.addStretch(1)
+        self.btn_delete_anno = QtWidgets.QPushButton("Delete")
+        self.btn_delete_anno.setObjectName("ghostDanger")
+        self.btn_delete_anno.setIcon(theme.icon("trash", theme.TEXT_3))
+        self.btn_delete_anno.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_delete_anno.setToolTip("Delete the selected annotation  (Del deletes this frame's)")
+        self.btn_delete_anno.setEnabled(False)
+        hdr2.addWidget(self.btn_delete_anno)
+        v.addLayout(hdr2)
+
+        self.list_annotations = AnnotationList()
+        v.addWidget(self.list_annotations, stretch=1)
+
+        v.addWidget(theme.hsep())
+        self._shortcuts_box = QtWidgets.QWidget()
+        self._shortcuts_grid = QtWidgets.QGridLayout(self._shortcuts_box)
+        self._shortcuts_grid.setContentsMargins(0, 6, 0, 0)
+        self._shortcuts_grid.setHorizontalSpacing(6)
+        self._shortcuts_grid.setVerticalSpacing(5)
+        v.addWidget(self._shortcuts_box)
+        return panel
 
     # ------------------------------------------------------------------
     # Mode / class set
@@ -1009,67 +446,81 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         )
 
     def _apply_class_set(self) -> None:
-        """Rebuild the class dropdown, count rows, hint and title for the active mode."""
+        """Rebuild the class palette, mode chip, shortcuts and title for the active mode."""
         if self.project is not None:
             self._class_names = self.project.names
             hotkeys = [c.hotkey for c in self.project.classes]
             self.setWindowTitle(f"trackviz — labeling: {self.project.name}")
+            self.lbl_mode.setText(f"LABELING · {self.project.name.upper()}")
+            self.lbl_mode.setToolTip(f"Labeling project '{self.project.name}' — labels are saved "
+                                     "to <video>_<project>_labels.json")
+            self.lbl_classes_header.setText(f"CLASSES · {len(self._class_names)}")
         else:
             self._class_names = list(BEHAVIOR_NAMES)
             hotkeys = [i if i <= 9 else None for i in range(len(self._class_names))]
             self.setWindowTitle("trackviz")
+            self.lbl_mode.setText("VISUALIZATION")
+            self.lbl_mode.setToolTip("Built-in behavior classes — annotations are saved to "
+                                     "<video>_annotations.json")
+            self.lbl_classes_header.setText("BEHAVIOR")
+        self.lbl_mode.setProperty("labeling", self.project is not None)
+        self.lbl_mode.style().unpolish(self.lbl_mode)
+        self.lbl_mode.style().polish(self.lbl_mode)
         self.act_close_project.setEnabled(self.project is not None)
 
         self.behavior_names = [
             f"{h}: {n}" if h is not None else f"–: {n}" for h, n in zip(hotkeys, self._class_names)
         ]
-        self.combo_classes.blockSignals(True)
-        self.combo_classes.clear()
-        for i, text in enumerate(self.behavior_names):
-            self.combo_classes.addItem(text)
+        entries = []
+        for i, (h, n) in enumerate(zip(hotkeys, self._class_names)):
             color = self._class_bgr(i)
-            if color is not None:
-                b, g, r = color
-                pix = QtGui.QPixmap(12, 12)
-                pix.fill(QtGui.QColor(r, g, b))
-                self.combo_classes.setItemIcon(i, QtGui.QIcon(pix))
+            entries.append(ClassEntry(hotkey=str(h) if h is not None else "–", name=n,
+                                      color=theme.qcolor(color) if color is not None else None))
+        self.combo_classes.blockSignals(True)
+        self.combo_classes.set_classes(entries, self.behavior_names)
         self.combo_classes.blockSignals(False)
-
-        # Per-class count rows
-        while self._counts_grid.count():
-            w = self._counts_grid.takeAt(0).widget()
-            if w is not None and w is not self.lbl_total_count:
-                w.deleteLater()
-        self._class_count_name_labels = []
-        self._class_count_value_labels = []
-        for i, text in enumerate(self.behavior_names):
-            name_lbl = QtWidgets.QLabel(text)
-            name_lbl.setStyleSheet("font-size: 11px;")
-            val_lbl = QtWidgets.QLabel("0")
-            val_lbl.setStyleSheet("font-size: 11px;")
-            val_lbl.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-            self._counts_grid.addWidget(name_lbl, i, 0)
-            self._counts_grid.addWidget(val_lbl, i, 1)
-            self._class_count_name_labels.append(name_lbl)
-            self._class_count_value_labels.append(val_lbl)
-        total_name_lbl = QtWidgets.QLabel("Total")
-        total_name_lbl.setStyleSheet("font-size: 11px; font-weight: bold;")
-        self.lbl_total_count.setStyleSheet("font-size: 11px; font-weight: bold;")
-        self.lbl_total_count.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-        self._counts_grid.addWidget(total_name_lbl, len(self.behavior_names), 0)
-        self._counts_grid.addWidget(self.lbl_total_count, len(self.behavior_names), 1)
+        self._on_class_changed(self.combo_classes.currentIndex())
 
         digits = sorted(h for h in hotkeys if h is not None)
         key_range = f"{digits[0]}–{digits[-1]}" if len(digits) > 1 else (str(digits[0]) if digits else "—")
-        edit_hint = ("Every label needs a box: draw or select one, then S."
-                     if self.project is not None else "Edit Mode: click/drag a box, then S.")
-        self.lbl_edit_hint.setText(
-            f"{key_range}  select class  ·  S  save  ·  Del  delete annotation\n"
-            "←/→  step  ·  Space  play/pause  ·  Esc  clear selection\n"
-            "P  save frame snapshot  ·  R  scramble to random unlabeled\n"
-            + edit_hint
-        )
+        self._build_shortcuts(key_range)
         self._update_annotation_list()
+
+    def _build_shortcuts(self, key_range: str) -> None:
+        grid = self._shortcuts_grid
+        while grid.count():
+            w = grid.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        rows = [
+            (key_range, "class"), ("S", "save label"),
+            ("Space", "play / pause"), ("← →", "step"),
+            ("Del", "delete frame label"), ("Esc", "clear selection"),
+            ("R", "random unlabeled"), ("P", "snapshot"),
+        ]
+        for i, (key, desc) in enumerate(rows):
+            r, c = divmod(i, 2)
+            cap = theme.keycap(key)
+            lbl = QtWidgets.QLabel(desc)
+            lbl.setObjectName("keyDesc")
+            grid.addWidget(cap, r, c * 2, QtCore.Qt.AlignLeft)
+            grid.addWidget(lbl, r, c * 2 + 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        hint = QtWidgets.QLabel(
+            "Every label needs a box: draw or select one, then S."
+            if self.project is not None else "Edit mode: click or drag a box, then S."
+        )
+        hint.setObjectName("keyDesc")
+        hint.setWordWrap(True)
+        grid.addWidget(hint, len(rows) // 2 + 1, 0, 1, 4)
+
+    def _on_class_changed(self, idx: int) -> None:
+        """Pending boxes take the color they'll be saved with."""
+        color = self._class_bgr(idx)
+        self.image_label.set_pending_color(
+            theme.qcolor(color) if color is not None else theme.qcolor(_COLOR_CORRECTION)
+        )
 
     def _class_bgr(self, idx: Optional[int]) -> Optional[Tuple[int, int, int]]:
         """Per-class box color in labeling mode; ``None`` in the default mode."""
@@ -1081,6 +532,46 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         if self.project is not None:
             return self.project.index_for_hotkey(digit)
         return digit if digit < self.combo_classes.count() else None
+
+    def _on_open_video(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Open Video", str(self._dialog_dir()),
+            "Video (" + " ".join(f"*{s}" for s in sorted(_VIDEO_SUFFIXES)) + ")",
+        )
+        if not path:
+            return
+        try:
+            self.load_from_video_path(Path(path))
+        except Exception as e:
+            self._status_bar.showMessage(f"Error: {e}")
+            QtWidgets.QMessageBox.critical(self, "trackviz", f"Failed to load video/predictions:\n{e}")
+
+    def _on_jump(self) -> None:
+        self.set_frame(self.jump_box.value())
+        self.setFocus()   # hand keys back to the window shortcuts
+
+    def _sync_delete_button(self) -> None:
+        self.btn_delete_anno.setEnabled(self.list_annotations.selected_frame() is not None)
+
+    def _sync_video_controls(self) -> None:
+        """Enable controls that need a loaded video; refresh header and status meta."""
+        has_video = self.video is not None and self.max_frames > 0
+        for w in (self.btn_prev, self.btn_next, self.btn_toggle_play, self.slider, self.jump_box,
+                  self.btn_scramble, self.btn_snapshot, self.btn_export_video, self.btn_label):
+            w.setEnabled(has_video)
+        if has_video:
+            path = Path(self.video.video_path)
+            self.lbl_file.setText(path.name)
+            self.lbl_file.setToolTip(str(path))
+            h, w = (self._current_raw_frame.shape[:2] if self._current_raw_frame is not None else (0, 0))
+            size = f"{w}×{h}  ·  " if w else ""
+            tracking = "tracking" if self.preds is not None else "no tracking"
+            self.lbl_meta.setText(f"{size}{self.video.fps:.2f} fps  ·  {self.max_frames} frames  ·  {tracking}")
+        else:
+            self.lbl_file.setText("No video")
+            self.lbl_file.setToolTip("")
+            self.lbl_meta.setText("")
+            self.lbl_timecode.setText("")
 
     def _on_open_project(self) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -1137,7 +628,7 @@ class TrackVizWindow(QtWidgets.QMainWindow):
             self.image_label.clear_pending()
             self._status_bar.showMessage("Selection cleared")
             event.accept()
-        elif key == QtCore.Qt.Key_Delete:
+        elif key in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace):   # Backspace = Mac "delete"
             self._delete_current_annotation()
             event.accept()
         elif key == QtCore.Qt.Key_S:
@@ -1179,7 +670,7 @@ class TrackVizWindow(QtWidgets.QMainWindow):
             p = Path(url.toLocalFile())
             if not p.exists() or p.is_dir():
                 continue
-            if p.suffix.lower() not in {".mp4", ".avi", ".mov", ".mkv", ".m4v"}:
+            if p.suffix.lower() not in _VIDEO_SUFFIXES:
                 continue
             try:
                 self.load_from_video_path(p)
@@ -1207,12 +698,23 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self._update_annotation_list()
         self._show_blank()
         self.set_frame(0)
+        self._sync_video_controls()
         self._status_bar.showMessage("Video not loaded — labels need their classes reassigned first.")
 
     def _show_blank(self) -> None:
         blank = np.zeros((360, 640, 3), dtype=np.uint8)
         qimg = _bgr_to_qimage(blank)
         self.image_label.set_frame_data(qimg, 640, 360, [], [])
+        if self.video is None:
+            shortcut = QtGui.QKeySequence(QtGui.QKeySequence.Open).toString(
+                QtGui.QKeySequence.NativeText)
+            self.image_label.set_placeholder(
+                "Drop a video to begin",
+                "Tracking files next to the video load automatically.\n"
+                f"Or choose File → Open Video…  {shortcut}".rstrip(),
+            )
+        else:
+            self.image_label.set_placeholder("Frame could not be read", "Try another frame.")
 
     def load_video_and_predictions(self, video_path: str, preds: Predictions) -> None:
         self.pause()
@@ -1235,7 +737,8 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self.slider.setValue(0)
         self.slider.blockSignals(False)
         self.jump_box.setMaximum(max(0, self.max_frames - 1))
-        self.set_frame(0)
+        self.set_frame(0, force=True)
+        self._sync_video_controls()
         self._status_bar.showMessage(
             f"Loaded {Path(video_path).name} — {self.max_frames} frames @ {self.video.fps:.1f} fps"
         )
@@ -1288,7 +791,8 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self.slider.setValue(0)
         self.slider.blockSignals(False)
         self.jump_box.setMaximum(max(0, self.max_frames - 1))
-        self.set_frame(0)
+        self.set_frame(0, force=True)
+        self._sync_video_controls()
 
         if preds_error is not None and self.project is None:
             # Labeling mode doesn't need predictions, so only the status bar mentions it.
@@ -1584,87 +1088,92 @@ class TrackVizWindow(QtWidgets.QMainWindow):
     def _anno_cls(entry) -> int:
         return entry["cls"] if isinstance(entry, dict) else int(entry)
 
+    def _anno_name(self, cls: int) -> str:
+        return self._class_names[cls] if 0 <= cls < len(self._class_names) else f"cls:{cls}"
+
+    def _anno_color(self, entry) -> Optional[QtGui.QColor]:
+        """Color an annotation is drawn with: class color (labeling) / cyan correction / none."""
+        if self.project is not None:
+            color = self._class_bgr(self._anno_cls(entry))
+            return theme.qcolor(color) if color is not None else None
+        if isinstance(entry, dict) and entry.get("corrected", False):
+            return theme.qcolor(_COLOR_CORRECTION)
+        return None
+
     def _update_annotation_list(self) -> None:
-        """Rebuild the sidebar annotation list."""
-        count = len(self._annotations)
-        self.list_annotations.blockSignals(True)
-        self.list_annotations.clear()
-
-        _cyan = QtGui.QColor(0, 200, 220)
-
+        """Rebuild the annotation list, class counts and timeline markers."""
+        entries: List[AnnotationEntry] = []
+        markers = []
+        neutral = QtGui.QColor(theme.TEXT_2)
+        cyan = theme.qcolor(_COLOR_CORRECTION)
         for k in sorted(self._annotations.keys(), key=lambda x: int(x)):
             entry = self._annotations[k]
             cls = self._anno_cls(entry)
-            name = self.behavior_names[cls] if 0 <= cls < len(self.behavior_names) else f"cls:{cls}"
             corrected = isinstance(entry, dict) and entry.get("corrected", False)
             has_bbox = isinstance(entry, dict) and "bbox" in entry
-            if self.project is not None:
-                suffix = ""  # every label has a user-confirmed box
-            elif corrected:
-                suffix = "  ✓"
-            elif has_bbox:
-                suffix = "  □"
-            else:
-                suffix = ""
-            item = QtWidgets.QListWidgetItem(f"Frame {k}:  {name}{suffix}")
-            if corrected and self.project is None:
-                item.setForeground(_cyan)
-            self.list_annotations.addItem(item)
-
-        self.list_annotations.blockSignals(False)
-
-        # Status bar label
-        curr = self._annotations.get(str(self._current_frame))
-        if curr is not None:
-            cls = self._anno_cls(curr)
-            name = self.behavior_names[cls] if 0 <= cls < len(self.behavior_names) else f"cls:{cls}"
-            corrected = isinstance(curr, dict) and curr.get("corrected", False)
-            tag = "  ✓ corrected" if corrected and self.project is None else ""
-            self.lbl_saved_info.setText(f"Total: {count} | Current: {name}{tag}")
-            self.lbl_saved_info.setStyleSheet("color: #00AA00; font-weight: bold;")
-        else:
-            self.lbl_saved_info.setText(f"Total: {count} | Current: none")
-            self.lbl_saved_info.setStyleSheet("")
-
+            tag, tag_color = "", None
+            if self.project is None:   # labeling-mode labels always have a confirmed box
+                if corrected:
+                    tag, tag_color = "✓", cyan
+                elif has_bbox:
+                    tag = "□"
+            color = self._anno_color(entry)
+            entries.append(AnnotationEntry(int(k), self._anno_name(cls), color, tag, tag_color))
+            markers.append((int(k), color or neutral))
+        self.list_annotations.set_entries(entries)
+        self.slider.set_markers(markers, self._describe_frame)
+        self._sync_delete_button()
         self._update_class_counts()
+        self._update_current_info()
+
+    def _describe_frame(self, frame: int) -> str:
+        entry = self._annotations.get(str(frame))
+        if entry is None:
+            return ""
+        text = self._anno_name(self._anno_cls(entry))
+        if self.project is None and isinstance(entry, dict) and entry.get("corrected", False):
+            text += " (corrected box)"
+        return text
+
+    def _update_current_info(self) -> None:
+        """Cheap per-frame refresh: the frame's label state and list highlight."""
+        curr = self._annotations.get(str(self._current_frame))
+        self.list_annotations.set_current_frame(self._current_frame if self.video is not None else None)
+        if self.video is None:
+            self.lbl_saved_info.setText("")
+            return
+        if curr is not None:
+            name = self._anno_name(self._anno_cls(curr))
+            corrected = isinstance(curr, dict) and curr.get("corrected", False)
+            tag = " · corrected box" if corrected and self.project is None else ""
+            color = self._anno_color(curr)
+            dot = (f'<span style="color:{color.name()}">■</span>&nbsp;' if color is not None else "")
+            self.lbl_saved_info.setText(f"Frame {self._current_frame}: {dot}<b>{name}</b>{tag}")
+        else:
+            self.lbl_saved_info.setText(
+                f'Frame {self._current_frame}: <span style="color:{theme.TEXT_3}">unlabeled</span>'
+            )
 
     def _update_class_counts(self) -> None:
-        counts = [0] * len(self._class_count_value_labels)
+        counts = [0] * len(self._class_names)
         for entry in self._annotations.values():
             cls = self._anno_cls(entry)
             if 0 <= cls < len(counts):
                 counts[cls] += 1
-        dim = "color: #555878;"
-        lit = "color: #b8bce0;"
-        for name_lbl, val_lbl, n in zip(
-            self._class_count_name_labels, self._class_count_value_labels, counts
-        ):
-            val_lbl.setText(str(n))
-            style = "font-size: 11px; " + (dim if n == 0 else lit)
-            name_lbl.setStyleSheet(style)
-            val_lbl.setStyleSheet(style)
-        self.lbl_total_count.setText(str(sum(counts)))
-
-    def _on_anno_clicked(self, item) -> None:
-        try:
-            f_str = item.text().split(":")[0].split(" ")[1]
-            self.set_frame(int(f_str))
-        except Exception as e:
-            print(f"[trackviz] Failed to navigate to annotation: {e}")
+        self.combo_classes.set_counts(counts)
+        self.lbl_total_count.setText(str(len(self._annotations)))
 
     def _delete_annotation(self) -> None:
-        item = self.list_annotations.currentItem()
-        if not item:
+        frame = self.list_annotations.selected_frame()
+        if frame is None:
             return
-        try:
-            f_str = item.text().split(":")[0].split(" ")[1]
-            if f_str in self._annotations:
-                del self._annotations[f_str]
-                self._write_annotations()
-                self._update_annotation_list()
-                self.set_frame(self._current_frame, force=True)
-        except Exception as e:
-            print(f"[trackviz] Failed to delete annotation: {e}")
+        f_str = str(frame)
+        if f_str in self._annotations:
+            del self._annotations[f_str]
+            self._write_annotations()
+            self._update_annotation_list()
+            self.set_frame(self._current_frame, force=True)
+            self._status_bar.showMessage(f"Annotation deleted — frame {frame}")
 
     def _delete_current_annotation(self) -> None:
         f_str = str(self._current_frame)
@@ -1741,19 +1250,13 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         if self._playing:
             return
         self._playing = True
-        self.btn_toggle_play.setText("⏸  Pause")
-        self.btn_toggle_play.setObjectName("btnPause")
-        self.btn_toggle_play.style().unpolish(self.btn_toggle_play)
-        self.btn_toggle_play.style().polish(self.btn_toggle_play)
+        self.btn_toggle_play.setIcon(theme.icon("pause", theme.CANVAS))
         interval_ms = int(round(1000.0 / max(1e-3, self.playback_fps)))
         self._timer.start(interval_ms)
 
     def pause(self) -> None:
         self._playing = False
-        self.btn_toggle_play.setText("▶  Play")
-        self.btn_toggle_play.setObjectName("btnPlay")
-        self.btn_toggle_play.style().unpolish(self.btn_toggle_play)
-        self.btn_toggle_play.style().polish(self.btn_toggle_play)
+        self.btn_toggle_play.setIcon(theme.icon("play", theme.CANVAS))
         self._timer.stop()
 
     def step(self, delta: int) -> None:
@@ -1825,12 +1328,13 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         idx = int(idx)
         if self.video is None or self.max_frames <= 0:
             self._current_frame = 0
-            self.lbl_frame.setText("— / —")
+            self.lbl_frame.setText("/ —")
+            self._update_current_info()
             return
 
         idx = max(0, min(self.max_frames - 1, idx))
         if not force and idx == self._current_frame and self.image_label.pixmap() is not None:
-            self._update_annotation_list()
+            self._update_current_info()
             return
 
         self._current_frame = idx
@@ -1840,7 +1344,8 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         self.jump_box.blockSignals(True)
         self.jump_box.setValue(idx)
         self.jump_box.blockSignals(False)
-        self.lbl_frame.setText(f"{idx} / {self.max_frames - 1}")
+        self.lbl_frame.setText(f"/ {self.max_frames - 1}")
+        self.lbl_timecode.setText(self._timecode(idx))
 
         if self.chk_edit.isChecked():
             self._presselect_class_for_frame()
@@ -1853,6 +1358,7 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         if frame is None:
             self._show_blank()
             return
+        self.image_label.set_placeholder(None)
 
         # Store the raw frame (heatmap or plain) before any viewer overlays.
         # Used by _save_frame_snapshot() to produce export-quality output.
@@ -1866,22 +1372,31 @@ class TrackVizWindow(QtWidgets.QMainWindow):
         else:
             dets = []
 
-        if self.chk_overlay.isChecked() and dets:
-            frame = draw_overlays(frame, dets, style, box_color=_COLOR_ORIGINAL)
-
-        # Render the annotation box: cyan for corrections (default mode), the
-        # class color for labels (labeling mode).
+        # Overlays are painted by the canvas (crisp at any size): predictions
+        # in green when Overlay is on; the annotation box always — cyan for
+        # corrections (default mode), the class color for labels (labeling mode).
         anno = self._render_annotation(idx)
         widget_corrections: List[dict] = []
         if anno is not None:
-            corr_det, anno_style, anno_color = anno
-            frame = draw_overlays(frame, [corr_det], anno_style, box_color=anno_color)
+            corr_det = anno[0]
             widget_corrections = [{"bbox": list(corr_det.bbox_xyxy), "cls": corr_det.cls}]
+        overlays = OverlaySpec(
+            predictions=list(dets) if self.chk_overlay.isChecked() else [],
+            pred_style=style,
+            pred_color=_COLOR_ORIGINAL,
+            annotation=anno,
+        )
 
         img_h, img_w = frame.shape[:2]
         qimg = _bgr_to_qimage(frame)
-        self.image_label.set_frame_data(qimg, img_w, img_h, dets, widget_corrections)
-        self._update_annotation_list()
+        self.image_label.set_frame_data(qimg, img_w, img_h, dets, widget_corrections, overlays)
+        self._update_current_info()
+
+    def _timecode(self, idx: int) -> str:
+        fps = self.video.fps if self.video is not None and self.video.fps > 0 else 30.0
+        secs = idx / fps
+        m, s = divmod(secs, 60.0)
+        return f"{int(m):02d}:{s:06.3f}"
 
     def _render_annotation(
         self, idx: int
@@ -2009,13 +1524,6 @@ class TrackVizWindow(QtWidgets.QMainWindow):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _hsep() -> QtWidgets.QFrame:
-    line = QtWidgets.QFrame()
-    line.setFrameShape(QtWidgets.QFrame.HLine)
-    line.setFrameShadow(QtWidgets.QFrame.Sunken)
-    return line
-
-
 def run_viewer(
     video_path: Optional[str] = None,
     preds: Optional[Predictions] = None,
@@ -2023,7 +1531,10 @@ def run_viewer(
     project: Optional[Project] = None,
 ) -> None:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app.setStyle("Fusion")          # consistent widget metrics so the stylesheet renders the same everywhere
+    theme.apply_app_palette(app)
+    app.setWindowIcon(theme.app_icon())
     win = TrackVizWindow(video_path=video_path, preds=preds, config=config, project=project)
-    win.resize(1200, 800)
+    win.resize(1360, 860)
     win.show()
     app.exec()
