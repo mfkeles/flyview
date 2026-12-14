@@ -108,9 +108,13 @@ def yolo_line(bbox_xyxy: Sequence[float], class_id: int, img_w: int, img_h: int)
     return f"{class_id} {xn:.6f} {yn:.6f} {wn:.6f} {hn:.6f}\n"
 
 
+def safe_class_name(class_name: str) -> str:
+    """Class name as it appears in image file names (alphanumerics only)."""
+    return re.sub(r"[^0-9A-Za-z]+", "", class_name) or "class"
+
+
 def image_stem(video_stem: str, class_name: str, frame: int, heatmap: bool) -> str:
-    safe_name = re.sub(r"[^0-9A-Za-z]+", "", class_name) or "class"
-    return f"{video_stem}_{safe_name}_{frame}" + ("_heatmap" if heatmap else "")
+    return f"{video_stem}_{safe_class_name(class_name)}_{frame}" + ("_heatmap" if heatmap else "")
 
 
 class _WindowReader:
@@ -220,6 +224,41 @@ def unique_stems(videos: Sequence[LabeledVideo]) -> Dict[Path, str]:
     return names
 
 
+def _align_names_to_dataset(videos: Sequence[LabeledVideo], names: Dict[Path, str],
+                            dataset: "ExistingDataset") -> Dict[Path, str]:
+    """Reuse the name a video already has in *dataset*.
+
+    :func:`unique_stems` only adds the folder prefix when stems collide within
+    one export, so the same video can be ``raw`` in one run and ``sessA_raw`` in
+    the next.  Without this, a known video would look new and its frames could
+    land in a second split.
+    """
+    known = dataset.video_splits
+    aligned = dict(names)
+    ambiguous: List[str] = []
+    for lv in videos:
+        name, stem = names[lv.video], lv.video.stem
+        prefixed = f"{lv.video.parent.name}_{stem}"
+        if name in known:
+            continue
+        if name == stem and prefixed in known:
+            aligned[lv.video] = prefixed          # dataset saw it alongside a same-named video
+        elif name == prefixed and stem in known:
+            ambiguous.append(str(lv.video))       # several videos now share the bare name
+    if ambiguous:
+        raise ValueError(
+            f"{dataset.root.name} already has frames from a video with the same file name as "
+            f"several videos in this export, so it's unclear which one it was: "
+            f"{', '.join(ambiguous)}. Export the matching video on its own (or rename the videos)."
+        )
+    taken = Counter(aligned.values())
+    clashes = sorted(n for n, c in taken.items() if c > 1)
+    if clashes:
+        raise ValueError(f"Videos would share a name in {dataset.root.name}: {', '.join(clashes)}. "
+                         "Rename them so each video name is unique.")
+    return aligned
+
+
 def assign_splits(frame_counts: Dict[str, int], fractions: Dict[str, float],
                   seed: int = 0) -> Dict[str, str]:
     """Assign whole videos to splits so each split gets about its fraction of frames.
@@ -291,9 +330,17 @@ class ExistingDataset:
             raise ValueError(f"{data_yaml}: missing 'names'")
 
         ds = cls(root=root, names=names)
-        # Image names look like <video_stem>_<Class>_<frame>[_heatmap].jpg
+        # Image names look like <video_stem>_<Class>_<frame>[_heatmap].jpg.
+        # trackviz writes <Class> with non-alphanumerics stripped ("Behavior A"
+        # → "BehaviorA"); other tools may keep the raw name. Accept both forms
+        # and map either back to the data.yaml name.
+        form_to_name: Dict[str, str] = {}
+        for n in names:
+            form_to_name.setdefault(n, n)
+            form_to_name.setdefault(safe_class_name(n), n)
+        forms = sorted(form_to_name, key=len, reverse=True)
         name_re = re.compile(
-            r"^(?P<video>.+)_(?P<cls>" + "|".join(re.escape(n) for n in names)
+            r"^(?P<video>.+)_(?P<cls>" + "|".join(re.escape(f) for f in forms)
             + r")_(?P<frame>\d+)(?P<heat>_heatmap)?$"
         )
         n_heat = n_images = 0
@@ -309,7 +356,7 @@ class ExistingDataset:
                 n_images += 1
                 n_heat += bool(m["heat"])
                 video = m["video"]
-                ds.frames[(video, int(m["frame"]))] = m["cls"]
+                ds.frames[(video, int(m["frame"]))] = form_to_name[m["cls"]]
                 ds.video_splits.setdefault(video, split)
                 if ds.video_splits[video] != split:
                     conflicts.setdefault(video, {ds.video_splits[video]}).add(split)
@@ -416,6 +463,8 @@ def export_dataset(
     result = ExportResult(out_dir=out_dir)
     manifest_rows: List[dict] = []
     names = unique_stems(videos)
+    if match_dataset is not None:
+        names = _align_names_to_dataset(videos, names, match_dataset)
     label_files = {lv.video: read_labels(lv.labels) for lv in videos}
 
     video_splits: Dict[str, str] = {}

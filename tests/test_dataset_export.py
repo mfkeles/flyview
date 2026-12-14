@@ -274,3 +274,71 @@ def test_folder_discovery_accepts_uppercase_video_suffix(tmp_path):
     write_labels(project.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), project)
     videos, problems = find_labeled_videos(project, [tmp_path])
     assert problems == [] and [lv.video.name for lv in videos] == ["fly01.AVI"]
+
+
+def test_yolo_line_normalizes_swapped_corners():
+    # A box dragged past its opposite edge in the viewer stores x1 > x2 / y1 > y2.
+    assert yolo_line([30, 60, 10, 20], 3, 100, 100) == yolo_line([10, 20, 30, 60], 3, 100, 100)
+
+
+def test_match_dataset_reads_sanitized_class_names(tmp_path):
+    # trackviz writes "Behavior A" as "BehaviorA" in image names; re-matching
+    # its own export must recognize those images.
+    names = ("Behavior A", "Feeding")
+    project = project_from_dict({"name": "flies", "classes": list(names)})
+    ds = _dataset(tmp_path / "ds", [("val", "fly01_BehaviorA_5_heatmap"),
+                                    ("train", "fly02_Behavior A_3_heatmap")], names=names)
+    assert ds.frames == {("fly01", 5): "Behavior A", ("fly02", 3): "Behavior A"}
+    assert ds.video_splits == {"fly01": "val", "fly02": "train"}
+
+    _labeled(tmp_path, project, {5: Label("behavior_a", [1, 1, 5, 5]),
+                                 6: Label("behavior_a", [1, 1, 5, 5])}, name="fly01")
+    videos, _ = find_labeled_videos(project, [tmp_path])
+    res = export_dataset(project, videos, tmp_path / "out", match_dataset=ds)
+    assert res.skipped == {"skipped: already in dataset": 1}
+    assert res.exported == {("val", "Behavior A"): 1}
+
+
+def test_folder_discovery_ignores_other_projects_with_suffix_slug(tmp_path):
+    ours = project_from_dict({"name": "regurgitation", "classes": ["Grooming"]})
+    theirs = project_from_dict({"name": "fly_regurgitation", "classes": ["Grooming"]})
+    video = _video(tmp_path / "fly01.avi")
+    write_labels(theirs.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), theirs)
+    _video(tmp_path / "fly01_fly.avi")   # would wrongly pair with the other project's labels
+    videos, problems = find_labeled_videos(ours, [tmp_path])
+    assert videos == [] and problems == []
+
+
+def test_folder_discovery_accepts_uppercase_video_suffix(tmp_path):
+    project = _project()
+    video = _video(tmp_path / "fly01.avi").rename(tmp_path / "fly01.AVI")
+    write_labels(project.labels_path(video), LabelFile(labels={3: Label("grooming", _box())}), project)
+    videos, problems = find_labeled_videos(project, [tmp_path])
+    assert problems == [] and [lv.video.name for lv in videos] == ["fly01.AVI"]
+
+
+def test_match_dataset_finds_video_under_earlier_prefixed_name(tmp_path):
+    # Exported together with another raw.mp4 → named "sessA_raw" in the dataset.
+    # Re-exporting sessA alone (bare name "raw") must still find its split.
+    project = _project()
+    (tmp_path / "sessA").mkdir()
+    _labeled(tmp_path / "sessA", project, {3: Label("grooming", _box()),
+                                           4: Label("grooming", _box())}, name="raw")
+    ds = _dataset(tmp_path / "ds", [("train", "sessA_raw_Grooming_3_heatmap")])
+    videos, _ = find_labeled_videos(project, [tmp_path / "sessA"])
+    out = tmp_path / "out"
+    res = export_dataset(project, videos, out, match_dataset=ds)
+    assert res.skipped == {"skipped: already in dataset": 1}
+    assert res.exported == {("train", "Grooming"): 1}
+    assert (out / "train" / "images" / "sessA_raw_Grooming_4_heatmap.jpg").exists()
+
+
+def test_match_dataset_rejects_ambiguous_bare_name(tmp_path):
+    project = _project()
+    for session in ("sessA", "sessB"):
+        (tmp_path / session).mkdir()
+        _labeled(tmp_path / session, project, {3: Label("grooming", _box())}, name="raw")
+    ds = _dataset(tmp_path / "ds", [("train", "raw_Grooming_3_heatmap")])
+    videos, _ = find_labeled_videos(project, [tmp_path])
+    with pytest.raises(ValueError, match="unclear which one"):
+        export_dataset(project, videos, tmp_path / "out", match_dataset=ds)
